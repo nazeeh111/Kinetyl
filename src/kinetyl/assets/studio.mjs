@@ -1,15 +1,11 @@
 import {normalizeScene, compileScene, verifyPlan, inspectLayout, NoSolution, SearchBudgetExceeded} from './geometry.mjs';
-import {createAuthoring, pathRows} from './authoring.mjs';
-
-const MAX_JSON = 4 * 1024 * 1024;
+import {compactDocument, createAuthoring, MAX_JSON, pathRows} from './authoring.mjs';
 
 export function serializeDocument(value, maxBytes = MAX_JSON) {
   const encoder = new TextEncoder();
   const readable = JSON.stringify(value, null, 2) + '\n';
   if (encoder.encode(readable).length <= maxBytes) return readable;
-  const compact = JSON.stringify(value);
-  if (encoder.encode(compact).length <= maxBytes) return compact;
-  throw new Error('Download exceeds the 4 MiB JSON import limit. Reduce the scene or outline detail.');
+  return compactDocument(value, maxBytes);
 }
 
 // Check structure before JSON.parse discards repeated keys. Imports stay data.
@@ -192,7 +188,7 @@ export function createStudio(doc, dependencies = {}) {
     const time = Math.max(0, Math.min(number(scene.duration), Number(el.time.value)));
     render(el.stage, mode, time, el.envelopes.checked);
     write('time-label', `${time.toFixed(2)} s`);
-    write('scale-label', `CAMERA × ${mode === 'before' ? baseline.camera_scale : plan.layout.camera_scale}`);
+    write('scale-label', `CAMERA × ${mode === 'before' ? baseline.camera_scale : plan.layout.camera_scale}${mode === 'before' && baseline.inconclusive ? ' · unchecked preview' : ''}`);
     write('stage-label', `${dirty ? 'Previous document · ' : ''}${mode === 'before' ? 'Before: all labels above their marker' : 'Compiled: declared geometry preview'}`);
   }
   function proofView(renderingMode, time, involved) {
@@ -233,9 +229,9 @@ export function createStudio(doc, dependencies = {}) {
     el['proof-before'].classList.toggle('proof-tall', !!beforeView && beforeView.box[3] > beforeView.box[2]);
     el['proof-compiled'].classList.toggle('proof-tall', !!compiledView && compiledView.box[3] > compiledView.box[2]);
     write('proof-title', `${conflict ? (conflict.kind === 'label-label' ? 'The crossing' : 'The first overlap') : 'Compare placements'} at ${time.toFixed(2)} s`);
-    write('proof-before-title', conflict ? (conflict.kind === 'label-label' ? 'Labels collide' : 'Placement overlaps') : 'Before placement');
+    write('proof-before-title', baseline.inconclusive ? 'Unchecked preview' : conflict ? (conflict.kind === 'label-label' ? 'Labels collide' : 'Placement overlaps') : 'Before placement');
     write('proof-after-title', conflict ? (conflict.kind === 'label-label' ? 'Labels separate' : 'Placement clears') : 'Compiled placement');
-    write('proof-status', `${conflict ? 'Before overlaps; compiled geometry passes the declared full-trajectory checks.' : 'No before-placement collision in this document; compare the same moment and paths.'}${beforeView?.outside || compiledView?.outside ? ' Detail includes geometry outside the declared canvas.' : ''}${dirty ? ' Previous verified document shown; compile the draft to refresh.' : ''}`);
+    write('proof-status', `${baseline.inconclusive ? 'Before comparison is inconclusive. The compiled placement passed independent verification.' : conflict ? 'Before overlaps; compiled geometry passes the declared full-trajectory checks.' : 'No before-placement collision in this document; compare the same moment and paths.'}${beforeView?.outside || compiledView?.outside ? ' Detail includes geometry outside the declared canvas.' : ''}${dirty ? ' Previous verified document shown; compile the draft to refresh.' : ''}`);
     el['proof-before'].setAttribute('aria-label', `Before placement at ${time.toFixed(2)} seconds${conflict ? ', with an overlap' : ''}`);
     el['proof-compiled'].setAttribute('aria-label', `Compiled placement at the same ${time.toFixed(2)} seconds`);
   }
@@ -247,17 +243,33 @@ export function createStudio(doc, dependencies = {}) {
   }
   function aspectValue(s) { return s.export.width === s.export.height ? 'square' : s.export.width > s.export.height ? 'wide' : 'portrait'; }
   function accept(next, first = false) {
-    plan = structuredClone(next); scene = structuredClone(plan.scene);
+    // Prepare the incoming document before replacing the recovery snapshot.
+    // Inspecting the first-scale, all-top illustration is independent of the
+    // actual verified placement and may exceed the polynomial arithmetic cap.
+    const incoming = structuredClone(next);
+    const source = structuredClone(incoming.scene);
+    const paths = JSON.stringify(pathRows(source), null, 2);
+    let comparison;
+    try {
+      comparison = inspect(source);
+    } catch (error) {
+      if (!(error instanceof SearchBudgetExceeded)) throw error;
+      comparison = {camera_scale: source.camera_scales[0], collisions: [], inconclusive: true};
+    }
+    authoring?.load(source, first);
+    plan = incoming;
+    scene = source;
+    baseline = comparison;
     if (first) original = structuredClone(scene);
-    baseline = inspect(scene);
     dirty = false; downloads(); notice(); stop();
-    el.paths.value = JSON.stringify(scene.nodes.map(n => ({id: n.id, keyframes: n.keyframes, ...(n.controls ? {controls: n.controls} : {})})), null, 2);
-    jsonPending=false;authoring?.load(scene, first);authoring?.verified();
+    el.paths.value = paths;
+    jsonPending = false;
+    authoring?.verified();
     el.time.max = String(number(scene.duration)); el.time.value = '0'; el.aspect.value = aspectValue(scene);
     el.witness.disabled = !baseline.collisions.length;
     write('status-title', 'Full trajectory checked');
     const conflict = baseline.collisions[0];
-    write('status-detail', conflict ? `Before placement overlaps around ${number(conflict.time).toFixed(3)} s. Compiled label envelopes and marker squares remain separated throughout the declared motion.` : 'The exported layout passes every declared label, marker and viewport constraint across the full time interval.');
+    write('status-detail', baseline.inconclusive ? 'Compiled placement verified. The optional Before comparison reached a calculation limit.' : conflict ? `Before placement overlaps around ${number(conflict.time).toFixed(3)} s. Compiled label envelopes and marker squares remain separated throughout the declared motion.` : 'The exported layout passes every declared label, marker and viewport constraint across the full time interval.');
     write('edit-status', 'Current source paths are compiled. Native video requires a separate renderer check.');
     if (scene.nodes.some(n => !n.envelope.glyph_paths.length)) notice('Some labels have no native outline. Fallback text is illustrative; only the declared rectangles are checked.');
     const sceneNote = doc.getElementById('scene-note');

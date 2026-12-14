@@ -17,7 +17,7 @@ Path editing deliberately changes authored motion. Do not move measured scientif
 
 ## Split a segment
 
-Choose a control to split its segment. An interior keyframe selects the following segment. The final keyframe selects the preceding segment. If two handles coincide, choose the intended one from the point list first. The selected handle takes priority at the shared location.
+Choose a control to split its segment. An interior keyframe selects the following segment. The final keyframe selects the preceding segment. If two handles coincide, choose the intended one from the point list first. The selected handle takes priority at the shared location. The chosen trajectory is drawn last with a heavier stroke and its own construction lines.
 
 **Insert keyframe** uses the midpoint in **time**, independent of the playback cursor and zoom. This follows the [midpoint insertion workflow in Inkscape](https://inkscape-manuals.readthedocs.io/en/latest/node-operations.html) with exact motion timing. For a line the inserted position is the arithmetic mean of its endpoints. For a cubic with control polygon `A B C D`, average adjacent points recursively using rational arithmetic.
 
@@ -32,4 +32,4 @@ second half    K J G D
 
 [MIT’s de Casteljau construction](https://web.mit.edu/hyperbook/Patrikalakis-Maekawa-Cho/node13.html) and [Michigan Tech’s subdivision notes](https://pages.mtu.edu/~shene/COURSES/cs3621/NOTES/surface/bezier-sub.html) explain the two restricted polygons. The intervals use the same half of the original duration, so every point at every time stays fixed. Equal elapsed time need not imply equal distance traveled.
 
-The new keyframe is selected for exact editing. Applying new coordinates changes the trajectory. Undo reverses a committed change in one step. The editor refuses an insertion if it would exceed 16 keyframes or the rational limits. Apply or cancel pending coordinates or JSON first. A split creates a new source identity. Compile to refresh the placement and verification.
+The new keyframe is selected for exact editing. Applying new coordinates changes the trajectory. Undo reverses a committed change in one step. The editor refuses an insertion if it would exceed 16 keyframes, the rational limits or the 4 MiB compact source limit. The original path and undo history remain intact. Apply or cancel pending coordinates or JSON first. A split creates a new source identity. Compile to refresh the placement and verification.

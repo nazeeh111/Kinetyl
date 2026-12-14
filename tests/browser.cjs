@@ -19,6 +19,11 @@ async function inspect(browser, width) {
   assert(links.every(([w,h]) => w >= 44 && h >= 44), JSON.stringify(links));
   await page.getByRole("link", {name: /Edit world paths/}).press("Enter");
   await page.getByRole("checkbox", {name: "Edit paths"}).press("Space");
+  for (const name of ["beta","alpha"]) {
+    await page.locator("#point").selectOption({label:`${name} · keyframe 1 · t=0`});
+    assert.equal(await page.locator(".active-track").getAttribute("data-track"), name);
+    assert.equal(await page.locator(".author-curve").last().getAttribute("data-track"), name);
+  }
   const insert = page.getByRole("button", {name: "Insert keyframe at 3 s"});
   await insert.press("Enter");
   await page.locator("#point:focus").waitFor();

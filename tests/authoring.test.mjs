@@ -236,3 +236,16 @@ test('insertion preserves pending coordinates, JSON, drag and source bounds', as
   assert.equal(h.el['path-undo'].disabled, true);
   assert.equal(h.el['save-plan'].disabled, false);
 });
+
+test('coincident tracks paint the named selection above its peers', async () => {
+  const h = controllerHarness();
+  await h.studio.loadDocument(cubic());
+  const tracks = () => descendants(h.el['author-stage']).filter(el =>
+    el.getAttribute('class')?.split(' ').includes('author-curve'));
+  for (const [index, name] of [[0,'node0'], [4,'node1'], [1,'node0']]) {
+    await select(h, index);
+    assert.equal(tracks().at(-1).getAttribute('data-track'), name);
+    assert.match(tracks().at(-1).getAttribute('class'), /active-track/);
+    assert.doesNotMatch(tracks()[0].getAttribute('class'), /active-track/);
+  }
+});

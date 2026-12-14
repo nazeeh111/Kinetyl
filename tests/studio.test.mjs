@@ -451,3 +451,30 @@ test('failed canvas solve retains inspected time and prior plan; successful canv
   fail = false; h.el.time.value = '20'; h.el.aspect.value = 'square'; await h.el.aspect.emit('change');
   assert.equal(h.el.time.value, '3'); assert.equal(h.el['time-label'].textContent, '3.00 s');
 });
+
+test('an inconclusive Before comparison does not displace verified geometry or disable recovery', async () => {
+  const h = harness({inspectLayout: s => {
+    if (s.nodes[0].text === 'Limited') throw new SearchBudgetExceeded('Inconclusive: polynomial arithmetic limit exceeded');
+    if (s.nodes[0].text === 'Broken') throw new Error('Unexpected comparison error');
+    return inspectLayout(s);
+  }});
+  await h.studio.loadDocument(scene());
+  const incoming = scene();
+  incoming.nodes[0].text = 'Limited';
+  const plan = await compileScene(incoming);
+  assert.equal(await h.studio.loadDocument(plan), true);
+  assert.match(h.el['proof-status'].textContent, /inconclusive/);
+  assert.doesNotMatch(h.el['proof-status'].textContent, /No before-placement collision/);
+  assert.equal(h.el.witness.disabled, true);
+  assert.equal(h.el['save-plan'].disabled, false);
+  assert.deepEqual(h.studio.getState().plan, plan);
+  const priorPaths = h.el.paths.value;
+  incoming.nodes[0].text = 'Broken';
+  assert.equal(await h.studio.loadDocument(await compileScene(incoming)), false);
+  assert.equal(h.el.paths.value, priorPaths);
+  assert.deepEqual(h.studio.getState().plan, plan);
+  assert.equal(h.el['save-plan'].disabled, true);
+  await h.el['restore-verified'].click();
+  assert.deepEqual(h.studio.getState().plan, plan);
+  assert.equal(h.el['save-plan'].disabled, false);
+});

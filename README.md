@@ -119,6 +119,8 @@ The supported model is explicit: 1–8 moving markers, fixed axis-aligned text e
 
 **No solution** means no solution in the supplied scale/offset family. **Inconclusive** means the work or arithmetic budget ran out. Imported measurements and receipts are unsigned declarations. Exact rectangles do not certify continuous raster pixels, general accessibility or viewer comprehension.
 
+The optional **Before** comparison tries a layout with all labels above their markers at the first camera scale. That separate calculation can reach its arithmetic limit even when the imported placement is verified. The studio labels that illustration **Unchecked preview**, disables the collision jump and retains the verified plan for download and recovery.
+
 ## Development and provenance
 
 ```sh

@@ -1,6 +1,22 @@
 // Linked world-path authoring. Drawing floats never replace untouched source.
 import {midpointSegment, normalizeScene} from './geometry.mjs';
 
+export const MAX_JSON = 4 * 1024 * 1024;
+
+export function compactDocument(value, maxBytes = MAX_JSON) {
+  const raw = JSON.stringify(value);
+  if (new TextEncoder().encode(raw).length > maxBytes) {
+    throw new Error('Document exceeds the 4 MiB JSON import limit. Reduce the scene or outline detail');
+  }
+  return raw;
+}
+
+function normalizeDraft(value) {
+  const next = normalizeScene(value);
+  compactDocument(next); // Editing must leave a source that can still be saved.
+  return next;
+}
+
 export const pathRows = scene => scene.nodes.map(n => ({id:n.id, keyframes:structuredClone(n.keyframes), ...(n.controls ? {controls:structuredClone(n.controls)} : {})}));
 export function handles(scene) {
   return scene.nodes.flatMap((n,node) => [
@@ -15,7 +31,7 @@ export function setPoint(scene,handle,x,y) {
   const next=structuredClone(scene), node=next.nodes[handle.node];
   if (!node || !handles(scene).some(h=>h.node===handle.node&&h.kind===handle.kind&&h.index===handle.index&&h.part===handle.part)) throw Error('Select an existing endpoint or control');
   const row=handle.kind==='keyframe'?node.keyframes[handle.index]:node.controls[handle.index], at=handle.kind==='keyframe'?1:handle.part*2;
-  row[at]=x;row[at+1]=y;return normalizeScene(next);
+  row[at]=x;row[at+1]=y;return normalizeDraft(next);
 }
 export function splitSegment(scene, nodeIndex, segment) {
   const next = structuredClone(scene), node = next.nodes[nodeIndex];
@@ -24,13 +40,25 @@ export function splitSegment(scene, nodeIndex, segment) {
   const {keyframe, controls} = midpointSegment(node, segment);
   node.keyframes.splice(segment + 1, 0, keyframe);
   if (controls) node.controls.splice(segment, 1, ...controls);
-  return normalizeScene(next);
+  return normalizeDraft(next);
 }
 
 export function createPathDraft(source) {
-  let scene=normalizeScene(source), past=[], future=[];
+  let scene=normalizeDraft(source), past=[], future=[];
   const snapshot=()=>pathRows(scene);
-  function restore(rows) { const next=structuredClone(scene);rows.forEach((r,i)=>{next.nodes[i].keyframes=r.keyframes;if(r.controls)next.nodes[i].controls=r.controls;});scene=normalizeScene(next); }
+  function restore(from, to) {
+    if (!from.length) return false;
+    const next = structuredClone(scene);
+    from.at(-1).forEach((row, i) => {
+      next.nodes[i].keyframes = row.keyframes;
+      if (row.controls) next.nodes[i].controls = row.controls;
+    });
+    const checked = normalizeDraft(next);
+    to.push(snapshot());
+    from.pop();
+    scene = checked;
+    return true;
+  }
   function remember(rows) {
     past.push(rows);
     if (past.length > 50) past.shift();
@@ -47,12 +75,12 @@ export function createPathDraft(source) {
   return {
     get: () => structuredClone(scene),
     paths: () => ({nodes:snapshot()}),
-    replace(next, {history = true} = {}) { commit(normalizeScene(next), history); },
+    replace(next, {history = true} = {}) { commit(normalizeDraft(next), history); },
     move(handle, x, y, history = true) { commit(setPoint(scene, handle, x, y), history); },
     split(node, segment) { commit(splitSegment(scene, node, segment)); },
     checkpoint(rows) { if (JSON.stringify(rows) !== JSON.stringify(snapshot())) remember(rows); },
-    undo(){if(!past.length)return false;future.push(snapshot());restore(past.pop());return true;},
-    redo(){if(!future.length)return false;past.push(snapshot());restore(future.pop());return true;},
+    undo() { return restore(past, future); },
+    redo() { return restore(future, past); },
     get canUndo(){return !!past.length;},get canRedo(){return !!future.length;}
   };
 }
@@ -122,8 +150,28 @@ export function createAuthoring(doc,{number,onDraft,onDirty}) {
   function draw(){stage.replaceChildren();if(!draft||!box)return;stage.setAttribute('viewBox',box.join(' '));
     const scene=draft.paths(), hs=handles(scene),unit=Math.max(box[2],box[3])/90;
     svg('line',{x1:box[0],x2:box[0]+box[2],y1:0,y2:0,class:'author-axis'});svg('line',{x1:0,x2:0,y1:box[1],y2:box[1]+box[3],class:'author-axis'});
-    scene.nodes.forEach((n,i)=>{let d=`M ${number(n.keyframes[0][1])} ${-number(n.keyframes[0][2])}`;n.keyframes.slice(1).forEach((p,j)=>{const c=n.controls?.[j];d+=c?` C ${number(c[0])} ${-number(c[1])} ${number(c[2])} ${-number(c[3])} ${number(p[1])} ${-number(p[2])}`:` L ${number(p[1])} ${-number(p[2])}`;if(c){for(const [pnt,at]of [[n.keyframes[j],0],[p,2]])svg('line',{x1:number(pnt[1]),y1:-number(pnt[2]),x2:number(c[at]),y2:-number(c[at+1]),class:'construction'});}});svg('path',{d,fill:'none',class:`author-curve series-${i%4}`});});
+    // Paint the selected trajectory last. In the crossing example Alpha
+    // and Beta traverse precisely the same arch in opposite directions.
     const current = hs[selected];
+    const order = scene.nodes.map((_, i) => i).filter(i => i !== current.node);
+    order.push(current.node);
+    for (const i of order) {
+      const node = scene.nodes[i], active = i === current.node;
+      const xy = row => `${number(row[1])} ${-number(row[2])}`;
+      let d = `M ${xy(node.keyframes[0])}`;
+      node.keyframes.slice(1).forEach((end, j) => {
+        const c = node.controls?.[j];
+        d += c ? ` C ${number(c[0])} ${-number(c[1])} ${number(c[2])} ${-number(c[3])} ${xy(end)}` : ` L ${xy(end)}`;
+        if (active && c) {
+          for (const [point, at] of [[node.keyframes[j],0],[end,2]]) {
+            svg('line', {x1:number(point[1]), y1:-number(point[2]),
+              x2:number(c[at]), y2:-number(c[at+1]), class:'construction'});
+          }
+        }
+      });
+      svg('path', {d, fill:'none', 'data-track':node.id,
+        class:`author-curve series-${i%4}${active ? ' active-track' : ''}`});
+    }
     previewSplit(scene.nodes[current.node], current, unit);
     hs.forEach((h,i) => {
       const center = {cx:number(h.x), cy:-number(h.y)};
@@ -199,7 +247,19 @@ export function createAuthoring(doc,{number,onDraft,onDirty}) {
   el['point-apply'].addEventListener('click',()=>{if(!draft||blocked||drag||!el['author-mode'].checked)return;try{draft.move(point(),el['point-x'].value.trim(),el['point-y'].value.trim());pending=false;changed('Exact coordinates applied.');}catch(e){status('Point refused: '+e.message+'; correct the fields or cancel.');}});
   for(const id of ['point-x','point-y'])el[id].addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();cancel();}if(e.key==='Enter'){e.preventDefault();el['point-apply'].click();}});
   el['point-cancel'].addEventListener('click',cancel);
-  for(const [id,method]of [['path-undo','undo'],['path-redo','redo']])el[id].addEventListener('click',()=>{if(draft&&!blocked&&!pending&&!drag&&draft[method]()){choices();changed(method==='undo'?'Undid path edit.':'Redid path edit.');}});
+  for (const [id, method] of [['path-undo','undo'],['path-redo','redo']]) {
+    el[id].addEventListener('click', () => {
+      if (!draft || blocked || pending || drag) return;
+      try {
+        if (draft[method]()) {
+          choices();
+          changed(method === 'undo' ? 'Undid path edit.' : 'Redid path edit.');
+        }
+      } catch (error) {
+        status(`Cannot ${method}. ${error.message}. The draft is unchanged.`);
+      }
+    });
+  }
   el['author-fit'].addEventListener('click',()=>{if(!drag&&!pending&&!blocked){fit();draw();status('World view fitted explicitly; coordinates unchanged.');}});
   el['author-mode'].addEventListener('change',()=>{if(drag)cancel();availability();draw();status(el['author-mode'].checked?'Path authoring enabled. This deliberately changes source motion.':'Path authoring off.');});
   return {

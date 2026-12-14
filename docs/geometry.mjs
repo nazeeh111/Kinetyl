@@ -249,15 +249,17 @@ function segmentPolynomials(track, start, end) {
   throw new InvalidScene('Time outside trajectory segment domain');
 }
 function overlapCurves(a, ha, oa, b, hb, ob, margin, budget) {
-  budget.spend();
+  // Match core._curve_overlap. The polynomial kernel charges each guarded
+  // inequality and its arithmetic. Linear interval charges do not apply here.
   const times = new Map([...a, ...b].map(k => [String(k[0]), k[0]])), cuts = Array.from(times.values()).sort((x, y) => x.cmp(y));
   for (let i = 1; i < cuts.length; i++) {
-    budget.spend(4); const start = cuts[i - 1], end = cuts[i];
+    const start = cuts[i - 1], end = cuts[i];
     const pa = segmentPolynomials(a, start, end), pb = segmentPolynomials(b, start, end), inequalities = [];
     for (let axis = 0; axis < 2; axis++) {
       const extent = ha[axis].add(hb[axis]).add(margin);
       const delta = polynomial.add(polynomial.add(pa[axis], pb[axis].map(c => c.neg())), [oa[axis].sub(ob[axis])]);
-      inequalities.push(polynomial.add(delta, [extent.neg()]), polynomial.add(delta.map(c => c.neg()), [extent.neg()]));
+      // Negative direction first, matching Python's short-circuit order.
+      inequalities.push(polynomial.add(delta.map(c => c.neg()), [extent.neg()]), polynomial.add(delta, [extent.neg()]));
     }
     const witness = negativeWitness(inequalities, budget);
     if (witness !== null) return start.add(end.sub(start).mul(witness));
@@ -267,8 +269,8 @@ function overlapCurves(a, ha, oa, b, hb, ob, margin, budget) {
 function inside(track, half, offset, viewport, budget) {
   if (track.controls) {
     for (let i = 1; i < track.length; i++) {
-      budget.spend(2); const p = segmentPolynomials(track, track[i - 1][0], track[i][0]);
-      for (let axis = 0; axis < 2; axis++) for (const sign of [ONE, ONE.neg()]) {
+      const p = segmentPolynomials(track, track[i - 1][0], track[i][0]);
+      for (let axis = 0; axis < 2; axis++) for (const sign of [ONE.neg(), ONE]) {
         const inequality = polynomial.add(p[axis].map(c => c.mul(sign).neg()), [viewport[axis].sub(half[axis]).sub(offset[axis].mul(sign))]);
         if (negativeWitness([inequality], budget) !== null) return false;
       }
