@@ -364,29 +364,43 @@ def compile_scene(scene, work_budget=250000):
             domains.append(domain)
         if any(not d for d in domains):
             continue
-        forbidden = set()
-        for i, j in itertools.combinations(range(n), 2):
-            for a, b in itertools.product(domains[i], domains[j]):
-                if _overlap(tracks[i], halves[i], slots[i][a], tracks[j], halves[j], slots[j][b], gap, budget) is not None:
-                    forbidden.add((i, a, j, b))
+        # Search the most constrained label first, retaining stable input ties.
+        # Ignoring all remaining pair conflicts gives an optimistic cost floor.
         order = sorted(range(n), key=lambda i: len(domains[i]))
+        floor = [0] * (n + 1)
+        for depth in reversed(range(n)):
+            floor[depth] = floor[depth + 1] + domains[order[depth]][0] + 1
+        conflicts = {}
+
+        def overlap_slots(i, a, j, b):
+            # The order is fixed for this scale, so each pair has one key.
+            key = (i, a, j, b)
+            if key not in conflicts:
+                conflicts[key] = _overlap(
+                    tracks[i], halves[i], slots[i][a],
+                    tracks[j], halves[j], slots[j][b], gap, budget,
+                ) is not None
+            return conflicts[key]
+
         best, best_cost = None, None
 
         def search(depth, chosen, cost):
             nonlocal best, best_cost
             budget.spend()
-            if best_cost is not None and cost >= best_cost:
-                return
             if depth == n:
                 best, best_cost = dict(chosen), cost
                 return
             i = order[depth]
             for a in domains[i]:
                 budget.spend()
-                if any((i, a, j, b) in forbidden if i < j else (j, b, i, a) in forbidden for j, b in chosen.items()):
+                trial = cost + a + 1
+                # Domains are sorted by cost. Keep the first optimal tie.
+                if best_cost is not None and trial + floor[depth + 1] >= best_cost:
+                    break
+                if any(overlap_slots(i, a, j, b) for j, b in chosen.items()):
                     continue
                 chosen[i] = a
-                search(depth + 1, chosen, cost + a + 1)
+                search(depth + 1, chosen, trial)
                 del chosen[i]
 
         search(0, {}, 0)

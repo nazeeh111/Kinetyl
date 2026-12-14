@@ -12,4 +12,24 @@ The JSON path source and visual controls share a draft. Pending JSON, including 
 
 A frozen root-authored two-track/three-segment storyboard retained an untouched `9007199254740993/9007199254740992` control. The specified four-coordinate edit was structurally valid but exhausted the default 250000 work budget before a wide plan. That input was not tuned or retried with a larger budget. This is limiting evidence, not a successful independent authoring/export case. A separate positive example edits the shipped owned arch's first control y to 3/2; it is a supported illustration, not external demand.
 
-Path editing deliberately changes authored motion. Do not move measured scientific data to avoid a presentation collision while claiming its meaning was preserved. Compilation itself continues to preserve the chosen source paths/timing and measured geometry, changing only supported label placement/framing. Current authoring exposes existing endpoints/controls; text measurement, timing/easing, general camera motion and arbitrary node construction are outside this UI.
+Path editing deliberately changes authored motion. Do not move measured scientific data to avoid a presentation collision while claiming its meaning was preserved. Compilation itself continues to preserve the chosen source paths/timing and measured geometry, changing only supported label placement/framing. The editor supports endpoint and control changes plus exact subdivision. Text measurement, retiming, general camera motion and object construction stay outside the editor.
+
+
+## Split a segment
+
+Choose a control to split its segment. An interior keyframe selects the following segment. The final keyframe selects the preceding segment. If two handles coincide, choose the intended one from the point list first. The selected handle takes priority at the shared location.
+
+**Insert keyframe** uses the midpoint in **time**, independent of the playback cursor and zoom. This follows the [midpoint insertion workflow in Inkscape](https://inkscape-manuals.readthedocs.io/en/latest/node-operations.html) with exact motion timing. For a line the inserted position is the arithmetic mean of its endpoints. For a cubic with control polygon `A B C D`, average adjacent points recursively using rational arithmetic.
+
+```text
+E = (A+B)/2    F = (B+C)/2    G = (C+D)/2
+H = (E+F)/2    J = (F+G)/2
+K = (H+J)/2
+
+first half     A E H K
+second half    K J G D
+```
+
+[MIT’s de Casteljau construction](https://web.mit.edu/hyperbook/Patrikalakis-Maekawa-Cho/node13.html) and [Michigan Tech’s subdivision notes](https://pages.mtu.edu/~shene/COURSES/cs3621/NOTES/surface/bezier-sub.html) explain the two restricted polygons. The intervals use the same half of the original duration, so every point at every time stays fixed. Equal elapsed time need not imply equal distance traveled.
+
+The new keyframe is selected for exact editing. Applying new coordinates changes the trajectory. Undo reverses a committed change in one step. The editor refuses an insertion if it would exceed 16 keyframes or the rational limits. Apply or cancel pending coordinates or JSON first. A split creates a new source identity. Compile to refresh the placement and verification.

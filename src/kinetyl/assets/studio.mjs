@@ -1,8 +1,19 @@
 import {normalizeScene, compileScene, verifyPlan, inspectLayout, NoSolution, SearchBudgetExceeded} from './geometry.mjs';
 import {createAuthoring, pathRows} from './authoring.mjs';
 
+const MAX_JSON = 4 * 1024 * 1024;
+
+export function serializeDocument(value, maxBytes = MAX_JSON) {
+  const encoder = new TextEncoder();
+  const readable = JSON.stringify(value, null, 2) + '\n';
+  if (encoder.encode(readable).length <= maxBytes) return readable;
+  const compact = JSON.stringify(value);
+  if (encoder.encode(compact).length <= maxBytes) return compact;
+  throw new Error('Download exceeds the 4 MiB JSON import limit. Reduce the scene or outline detail.');
+}
+
 // Check structure before JSON.parse discards repeated keys. Imports stay data.
-export function parseDocument(raw, maxBytes = 4194304) {
+export function parseDocument(raw, maxBytes = MAX_JSON) {
   if (typeof raw !== 'string' || new TextEncoder().encode(raw).length > maxBytes) throw new Error('JSON exceeds its byte budget');
   let at = 0;
   function whitespace() { while (/[\t\n\r ]/.test(raw[at] ?? '\u0000')) at++; }
@@ -296,11 +307,23 @@ export function createStudio(doc, dependencies = {}) {
     }
   }
   function emitDownload(value, filename) {
-    if (dependencies.download) return dependencies.download(value, filename);
-    const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + '\n'], {type: 'application/json'}));
+    let content;
+    try {
+      content = serializeDocument(value);
+    } catch (error) {
+      notice(error.message);
+      write('edit-status', error.message);
+      return false;
+    }
+    if (dependencies.download) {
+      dependencies.download(value, filename);
+      return true;
+    }
+    const url = URL.createObjectURL(new Blob([content], {type: 'application/json'}));
     const anchor = doc.createElement('a'); anchor.href = url; anchor.download = filename;
     doc.body.appendChild(anchor); anchor.click(); anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
   }
   function save(value, filename) { if(!dirty&&plan)emitDownload(value,filename); }
   el.paths.addEventListener('input', () => { const raw=el.paths.value;authoring?.cancel();el.paths.value=raw;jsonPending=true;authoring?.block();invalidate(); draw(); });
@@ -354,16 +377,16 @@ export function createStudio(doc, dependencies = {}) {
   });
   el['save-plan'].addEventListener('click', () => save(plan, 'kinetyl-plan.json'));
   el['save-scene'].addEventListener('click', () => save(scene, 'kinetyl-scene.json'));
-  doc.getElementById('save-draft')?.addEventListener('click',()=>{const next=authoring?.get();if(!next)return;if(jsonPending||authoring.hasPending()){write('edit-status','Apply or cancel pending point fields and apply/discard JSON text before saving the source draft.');return;}emitDownload(normalizeScene(next),'kinetyl-unverified-draft.scene.json');write('edit-status','Saved source draft, not a verified layout. No compiled plan was exported.');});
+  doc.getElementById('save-draft')?.addEventListener('click',()=>{const next=authoring?.get();if(!next)return;if(jsonPending||authoring.hasPending()){write('edit-status','Apply or cancel pending point fields and apply/discard JSON text before saving the source draft.');return;}if(emitDownload(normalizeScene(next),'kinetyl-unverified-draft.scene.json'))write('edit-status','Saved source draft, not a verified layout. No compiled plan was exported.');});
   el.load.addEventListener('click', () => el.file.click());
   el.file.addEventListener('change', async () => {
     const file = el.file.files?.[0]; if (!file) return;
     const revision = ++epoch; dirty = true; downloads(); stop();
     try {
-      if (file.size > 4194304) throw new Error('Import exceeds 4 MiB');
+      if (file.size > MAX_JSON) throw new Error('Import exceeds 4 MiB');
       const text = await file.text();
       if (revision !== epoch) return;
-      if (new TextEncoder().encode(text).length > 4194304) throw new Error('Import exceeds 4 MiB');
+      if (new TextEncoder().encode(text).length > MAX_JSON) throw new Error('Import exceeds 4 MiB');
       await loadDocument(parseDocument(text));
     } catch (error) {
       if (revision !== epoch) return;
@@ -374,7 +397,7 @@ export function createStudio(doc, dependencies = {}) {
     const revision = ++epoch;
     try {
       const response = await fetcher('plan.json'); if (!response.ok) throw new Error('Could not load the bundled plan');
-      const text = await response.text(); if (new TextEncoder().encode(text).length > 4194304) throw new Error('Bundled plan exceeds 4 MiB');
+      const text = await response.text(); if (new TextEncoder().encode(text).length > MAX_JSON) throw new Error('Bundled plan exceeds 4 MiB');
       if (revision !== epoch) return false;
       return await loadDocument(parseDocument(text));
     } catch (error) {

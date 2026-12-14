@@ -65,6 +65,25 @@ function rational(value, magnitude = 10000, bits = 256, length = 160) {
   if (bitLength(result.n) > bits || bitLength(result.d) > bits || result.abs().cmp(new Q(BigInt(magnitude))) > 0) throw new InvalidScene('Rational exceeds bit or magnitude bound');
   return result;
 }
+// de Casteljau at exactly 1/2. Only the final coordinates are serialized,
+// so a rounded timeline or drawing coordinate never enters the source.
+export function midpointSegment(node, segment) {
+  const a = node.keyframes[segment], b = node.keyframes[segment + 1];
+  if (!Number.isInteger(segment) || !a || !b) throw new InvalidScene('Choose an existing segment');
+  const time = rational(a[0]).add(rational(b[0])).div(TWO);
+  const half = (p, q) => p.map((v, axis) => v.add(q[axis]).div(TWO));
+  const xy = values => values.map(v => rational(v));
+  const left = xy(a.slice(1)), right = xy(b.slice(1));
+  if (!node.controls) return {keyframe: [time, ...half(left, right)].map(String)};
+  const row = node.controls[segment], c = xy(row.slice(0, 2)), d = xy(row.slice(2));
+  const p = half(left, c), q = half(c, d), r = half(d, right);
+  const l = half(p, q), h = half(q, r);
+  return {
+    keyframe: [time, ...half(l, h)].map(String),
+    controls: [[...p, ...l].map(String), [...h, ...r].map(String)],
+  };
+}
+
 function shape(value, keys) {
   if (value === null || typeof value !== 'object' || Array.isArray(value) ||
       ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
@@ -293,20 +312,36 @@ export async function compileScene(data, {workBudget = 250000} = {}) {
       return inside(tracks[i], halves[i], offset, viewport, budget) && tracks.every((t, j) => overlap(tracks[i], halves[i], offset, t, [radii[j], radii[j]], zero, gap, budget) === null) ? k : null;
     }).filter(k => k !== null));
     if (domains.some(d => !d.length)) continue;
-    const forbidden = new Set();
-    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) for (const a of domains[i]) for (const b of domains[j]) {
-      if (overlap(tracks[i], halves[i], candidates[i][a], tracks[j], halves[j], candidates[j][b], gap, budget) !== null) forbidden.add(`${i}:${a}:${j}:${b}`);
+    const order = Array.from({length: n}, (_, i) => i).sort((a, b) => domains[a].length - domains[b].length);
+    // The cheapest remaining slots give a lower bound even if some conflict.
+    const floor = Array(n + 1).fill(0);
+    for (let depth = n - 1; depth >= 0; depth--) {
+      floor[depth] = floor[depth + 1] + domains[order[depth]][0] + 1;
     }
-    const order = Array.from({length: n}, (_, i) => i).sort((a, b) => domains[a].length - domains[b].length), chosen = new Map();
+    const chosen = new Map(), conflicts = new Map();
+    function overlapsChosen(i, a) {
+      for (const [j, b] of chosen) {
+        // This scale's stable search order gives each pair a single key.
+        const key = `${i}:${a}:${j}:${b}`;
+        if (!conflicts.has(key)) {
+          conflicts.set(key, overlap(tracks[i], halves[i], candidates[i][a],
+            tracks[j], halves[j], candidates[j][b], gap, budget) !== null);
+        }
+        if (conflicts.get(key)) return true;
+      }
+      return false;
+    }
     let best = null, bestCost = Infinity;
     function search(depth, cost) {
-      budget.spend(); if (cost >= bestCost) return;
+      budget.spend();
       if (depth === n) { best = new Map(chosen); bestCost = cost; return; }
       const i = order[depth];
       for (const a of domains[i]) {
         budget.spend();
-        if (Array.from(chosen).some(([j, b]) => forbidden.has(i < j ? `${i}:${a}:${j}:${b}` : `${j}:${b}:${i}:${a}`))) continue;
-        chosen.set(i, a); search(depth + 1, cost + a + 1); chosen.delete(i);
+        const trial = cost + a + 1;
+        if (trial + floor[depth + 1] >= bestCost) break;
+        if (overlapsChosen(i, a)) continue;
+        chosen.set(i, a); search(depth + 1, trial); chosen.delete(i);
       }
     }
     search(0, 0);

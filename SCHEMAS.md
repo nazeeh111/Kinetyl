@@ -63,3 +63,8 @@ Collision checks ask whether four strict polynomial inequalities hold simultaneo
 Compiler default work budget is 250000, with the existing maximum 1000000. Cubic polynomial operations consume that budget. Derived polynomial coefficients/denominators and root/witness separation have an additional 16384-bit ceiling; products have degree at most 12. Exhaustion raises an inconclusive outcome, never `NoSolution` or a verified plan. Imported verification remains bounded and refuses an inconclusive plan. These are arithmetic/work limits, not wall-clock or universal performance guarantees.
 
 Version 1 examples retain their exact normalized identities and compiled plan values. Version 2 is supported end to end by Python, the portable browser studio, CLI examples, typography measurement and the optional native renderer. See [curved motion](docs/curved-motion.md) for an editable example and evidence limits.
+
+
+## Portable JSON size
+
+Read and write limits are 4 MiB per scene or plan, measured in UTF-8 bytes. The CLI and studio keep normal output indented and fall back to compact JSON when indentation would block reopening. A compact document beyond the same limit is refused. Larger glyph outlines can reach this limit even when the command count remains valid. The separate advanced path editor keeps its 256 KiB input bound. Subdivision uses the existing keyframe and control rows, so v1 lines and v2 cubics retain their respective schemas.
