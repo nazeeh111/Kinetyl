@@ -13,6 +13,10 @@ async function inspect(browser, width) {
   assert.equal(first.status(), 200);
   assert.equal(await first.text(), fs.readFileSync("docs/index.html", "utf8"));
   await page.locator("#save-plan:enabled").waitFor();
+  const links = await page.locator(".proof-actions a").evaluateAll(nodes =>
+    nodes.map(el => [el.offsetWidth, el.offsetHeight]));
+  assert.equal(links.length, 2);
+  assert(links.every(([w,h]) => w >= 44 && h >= 44), JSON.stringify(links));
   await page.getByRole("link", {name: /Edit world paths/}).press("Enter");
   await page.getByRole("checkbox", {name: "Edit paths"}).press("Space");
   const insert = page.getByRole("button", {name: "Insert keyframe at 3 s"});
