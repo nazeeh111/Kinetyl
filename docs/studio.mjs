@@ -1,8 +1,15 @@
 import {normalizeScene, compileScene, verifyPlan, inspectLayout, NoSolution, SearchBudgetExceeded} from './geometry.mjs';
-import {createAuthoring, pathRows} from './authoring.mjs';
+import {compactDocument, createAuthoring, MAX_JSON, pathRows} from './authoring.mjs';
+
+export function serializeDocument(value, maxBytes = MAX_JSON) {
+  const encoder = new TextEncoder();
+  const readable = JSON.stringify(value, null, 2) + '\n';
+  if (encoder.encode(readable).length <= maxBytes) return readable;
+  return compactDocument(value, maxBytes);
+}
 
 // Check structure before JSON.parse discards repeated keys. Imports stay data.
-export function parseDocument(raw, maxBytes = 4194304) {
+export function parseDocument(raw, maxBytes = MAX_JSON) {
   if (typeof raw !== 'string' || new TextEncoder().encode(raw).length > maxBytes) throw new Error('JSON exceeds its byte budget');
   let at = 0;
   function whitespace() { while (/[\t\n\r ]/.test(raw[at] ?? '\u0000')) at++; }
@@ -181,7 +188,7 @@ export function createStudio(doc, dependencies = {}) {
     const time = Math.max(0, Math.min(number(scene.duration), Number(el.time.value)));
     render(el.stage, mode, time, el.envelopes.checked);
     write('time-label', `${time.toFixed(2)} s`);
-    write('scale-label', `CAMERA × ${mode === 'before' ? baseline.camera_scale : plan.layout.camera_scale}`);
+    write('scale-label', `CAMERA × ${mode === 'before' ? baseline.camera_scale : plan.layout.camera_scale}${mode === 'before' && baseline.inconclusive ? ' · unchecked preview' : ''}`);
     write('stage-label', `${dirty ? 'Previous document · ' : ''}${mode === 'before' ? 'Before: all labels above their marker' : 'Compiled: declared geometry preview'}`);
   }
   function proofView(renderingMode, time, involved) {
@@ -222,9 +229,9 @@ export function createStudio(doc, dependencies = {}) {
     el['proof-before'].classList.toggle('proof-tall', !!beforeView && beforeView.box[3] > beforeView.box[2]);
     el['proof-compiled'].classList.toggle('proof-tall', !!compiledView && compiledView.box[3] > compiledView.box[2]);
     write('proof-title', `${conflict ? (conflict.kind === 'label-label' ? 'The crossing' : 'The first overlap') : 'Compare placements'} at ${time.toFixed(2)} s`);
-    write('proof-before-title', conflict ? (conflict.kind === 'label-label' ? 'Labels collide' : 'Placement overlaps') : 'Before placement');
+    write('proof-before-title', baseline.inconclusive ? 'Unchecked preview' : conflict ? (conflict.kind === 'label-label' ? 'Labels collide' : 'Placement overlaps') : 'Before placement');
     write('proof-after-title', conflict ? (conflict.kind === 'label-label' ? 'Labels separate' : 'Placement clears') : 'Compiled placement');
-    write('proof-status', `${conflict ? 'Before overlaps; compiled geometry passes the declared full-trajectory checks.' : 'No before-placement collision in this document; compare the same moment and paths.'}${beforeView?.outside || compiledView?.outside ? ' Detail includes geometry outside the declared canvas.' : ''}${dirty ? ' Previous verified document shown; compile the draft to refresh.' : ''}`);
+    write('proof-status', `${baseline.inconclusive ? 'Before comparison is inconclusive. The compiled placement passed independent verification.' : conflict ? 'Before overlaps; compiled geometry passes the declared full-trajectory checks.' : 'No before-placement collision in this document; compare the same moment and paths.'}${beforeView?.outside || compiledView?.outside ? ' Detail includes geometry outside the declared canvas.' : ''}${dirty ? ' Previous verified document shown; compile the draft to refresh.' : ''}`);
     el['proof-before'].setAttribute('aria-label', `Before placement at ${time.toFixed(2)} seconds${conflict ? ', with an overlap' : ''}`);
     el['proof-compiled'].setAttribute('aria-label', `Compiled placement at the same ${time.toFixed(2)} seconds`);
   }
@@ -236,17 +243,33 @@ export function createStudio(doc, dependencies = {}) {
   }
   function aspectValue(s) { return s.export.width === s.export.height ? 'square' : s.export.width > s.export.height ? 'wide' : 'portrait'; }
   function accept(next, first = false) {
-    plan = structuredClone(next); scene = structuredClone(plan.scene);
+    // Prepare the incoming document before replacing the recovery snapshot.
+    // Inspecting the first-scale, all-top illustration is independent of the
+    // actual verified placement and may exceed the polynomial arithmetic cap.
+    const incoming = structuredClone(next);
+    const source = structuredClone(incoming.scene);
+    const paths = JSON.stringify(pathRows(source), null, 2);
+    let comparison;
+    try {
+      comparison = inspect(source);
+    } catch (error) {
+      if (!(error instanceof SearchBudgetExceeded)) throw error;
+      comparison = {camera_scale: source.camera_scales[0], collisions: [], inconclusive: true};
+    }
+    authoring?.load(source, first);
+    plan = incoming;
+    scene = source;
+    baseline = comparison;
     if (first) original = structuredClone(scene);
-    baseline = inspect(scene);
     dirty = false; downloads(); notice(); stop();
-    el.paths.value = JSON.stringify(scene.nodes.map(n => ({id: n.id, keyframes: n.keyframes, ...(n.controls ? {controls: n.controls} : {})})), null, 2);
-    jsonPending=false;authoring?.load(scene, first);authoring?.verified();
+    el.paths.value = paths;
+    jsonPending = false;
+    authoring?.verified();
     el.time.max = String(number(scene.duration)); el.time.value = '0'; el.aspect.value = aspectValue(scene);
     el.witness.disabled = !baseline.collisions.length;
     write('status-title', 'Full trajectory checked');
     const conflict = baseline.collisions[0];
-    write('status-detail', conflict ? `Before placement overlaps around ${number(conflict.time).toFixed(3)} s. Compiled label envelopes and marker squares remain separated throughout the declared motion.` : 'The exported layout passes every declared label, marker and viewport constraint across the full time interval.');
+    write('status-detail', baseline.inconclusive ? 'Compiled placement verified. The optional Before comparison reached a calculation limit.' : conflict ? `Before placement overlaps around ${number(conflict.time).toFixed(3)} s. Compiled label envelopes and marker squares remain separated throughout the declared motion.` : 'The exported layout passes every declared label, marker and viewport constraint across the full time interval.');
     write('edit-status', 'Current source paths are compiled. Native video requires a separate renderer check.');
     if (scene.nodes.some(n => !n.envelope.glyph_paths.length)) notice('Some labels have no native outline. Fallback text is illustrative; only the declared rectangles are checked.');
     const sceneNote = doc.getElementById('scene-note');
@@ -296,11 +319,23 @@ export function createStudio(doc, dependencies = {}) {
     }
   }
   function emitDownload(value, filename) {
-    if (dependencies.download) return dependencies.download(value, filename);
-    const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + '\n'], {type: 'application/json'}));
+    let content;
+    try {
+      content = serializeDocument(value);
+    } catch (error) {
+      notice(error.message);
+      write('edit-status', error.message);
+      return false;
+    }
+    if (dependencies.download) {
+      dependencies.download(value, filename);
+      return true;
+    }
+    const url = URL.createObjectURL(new Blob([content], {type: 'application/json'}));
     const anchor = doc.createElement('a'); anchor.href = url; anchor.download = filename;
     doc.body.appendChild(anchor); anchor.click(); anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
   }
   function save(value, filename) { if(!dirty&&plan)emitDownload(value,filename); }
   el.paths.addEventListener('input', () => { const raw=el.paths.value;authoring?.cancel();el.paths.value=raw;jsonPending=true;authoring?.block();invalidate(); draw(); });
@@ -354,16 +389,16 @@ export function createStudio(doc, dependencies = {}) {
   });
   el['save-plan'].addEventListener('click', () => save(plan, 'kinetyl-plan.json'));
   el['save-scene'].addEventListener('click', () => save(scene, 'kinetyl-scene.json'));
-  doc.getElementById('save-draft')?.addEventListener('click',()=>{const next=authoring?.get();if(!next)return;if(jsonPending||authoring.hasPending()){write('edit-status','Apply or cancel pending point fields and apply/discard JSON text before saving the source draft.');return;}emitDownload(normalizeScene(next),'kinetyl-unverified-draft.scene.json');write('edit-status','Saved source draft, not a verified layout. No compiled plan was exported.');});
+  doc.getElementById('save-draft')?.addEventListener('click',()=>{const next=authoring?.get();if(!next)return;if(jsonPending||authoring.hasPending()){write('edit-status','Apply or cancel pending point fields and apply/discard JSON text before saving the source draft.');return;}if(emitDownload(normalizeScene(next),'kinetyl-unverified-draft.scene.json'))write('edit-status','Saved source draft, not a verified layout. No compiled plan was exported.');});
   el.load.addEventListener('click', () => el.file.click());
   el.file.addEventListener('change', async () => {
     const file = el.file.files?.[0]; if (!file) return;
     const revision = ++epoch; dirty = true; downloads(); stop();
     try {
-      if (file.size > 4194304) throw new Error('Import exceeds 4 MiB');
+      if (file.size > MAX_JSON) throw new Error('Import exceeds 4 MiB');
       const text = await file.text();
       if (revision !== epoch) return;
-      if (new TextEncoder().encode(text).length > 4194304) throw new Error('Import exceeds 4 MiB');
+      if (new TextEncoder().encode(text).length > MAX_JSON) throw new Error('Import exceeds 4 MiB');
       await loadDocument(parseDocument(text));
     } catch (error) {
       if (revision !== epoch) return;
@@ -374,7 +409,7 @@ export function createStudio(doc, dependencies = {}) {
     const revision = ++epoch;
     try {
       const response = await fetcher('plan.json'); if (!response.ok) throw new Error('Could not load the bundled plan');
-      const text = await response.text(); if (new TextEncoder().encode(text).length > 4194304) throw new Error('Bundled plan exceeds 4 MiB');
+      const text = await response.text(); if (new TextEncoder().encode(text).length > MAX_JSON) throw new Error('Bundled plan exceeds 4 MiB');
       if (revision !== epoch) return false;
       return await loadDocument(parseDocument(text));
     } catch (error) {

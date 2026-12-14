@@ -13,10 +13,9 @@ import zipfile
 import zlib
 
 from . import core
-from .io import _pairs, bundle, data
+from .io import MAX_JSON, _pairs, bundle, data
 from .exporter import export
 
-MAX_JSON = 4 * 1024 * 1024
 MAX_MOVIE = 256 * 1024 * 1024
 _HANDOFF_README = b'Kinetyl data-only handoff. Import scene.json or plan.json in the studio; compose remeasures text. Records are unsigned and do not authenticate origin.\n'
 

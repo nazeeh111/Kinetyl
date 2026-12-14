@@ -71,4 +71,30 @@ class ProductTests(unittest.TestCase):
             p.write_bytes(b' ' * 11)
             with self.assertRaises(ValueError):read_json(p,limit=10)
 
+
+
+
+class DownloadLimitTests(unittest.TestCase):
+    def test_json_uses_compact_utf8_then_refuses_before_publishing(self):
+        from kinetyl.core import compile_scene
+        from kinetyl.exporter import export
+        from kinetyl.io import data
+
+        plan = compile_scene(read_json(EXAMPLE))
+        compact = json.dumps(plan, ensure_ascii=False, separators=(",", ":")).encode()
+        self.assertGreater(len(data(plan)), len(compact))
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "studio"
+            with patch("kinetyl.io.MAX_JSON", len(compact) - 1):
+                with self.assertRaisesRegex(ValueError, "JSON import limit"):
+                    export(plan, target)
+                self.assertFalse(target.exists())
+            with patch("kinetyl.io.MAX_JSON", len(compact)):
+                export(plan, target)
+            self.assertEqual((target / "plan.json").read_bytes(), compact)
+            self.assertEqual(read_json(target / "plan.json", len(compact)), plan)
+            with zipfile.ZipFile(target / "portable.zip") as archive:
+                self.assertEqual(archive.read("plan.json"), compact)
+
+
 if __name__=='__main__':unittest.main()

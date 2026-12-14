@@ -3,6 +3,8 @@ from pathlib import Path
 import hashlib
 import json
 
+MAX_JSON = 4 * 1024 * 1024
+
 
 def _pairs(pairs):
     result = {}
@@ -13,7 +15,7 @@ def _pairs(pairs):
     return result
 
 
-def read_json(path,limit=4*1024*1024):
+def read_json(path,limit=MAX_JSON):
     with Path(path).open("rb") as handle:
         raw=handle.read(limit+1)
     if len(raw)>limit:
@@ -24,7 +26,13 @@ def read_json(path,limit=4*1024*1024):
 
 
 def data(value):
-    return (json.dumps(value,ensure_ascii=True,allow_nan=False,indent=2)+"\n").encode("utf-8")
+    """Keep ordinary output readable and every JSON member reopenable."""
+    raw = (json.dumps(value, allow_nan=False, indent=2) + "\n").encode("utf-8")
+    if len(raw) > MAX_JSON:
+        raw = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    if len(raw) > MAX_JSON:
+        raise ValueError("Output exceeds the 4 MiB JSON import limit. Reduce the scene or outline detail.")
+    return raw
 
 
 def bundle(path,files):

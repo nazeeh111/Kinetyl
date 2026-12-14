@@ -3,7 +3,7 @@ import test from 'node:test';
 import {createStudio, editedScene, glyphPath, pointAt, trajectoryPath, number, parseDocument} from '../src/kinetyl/assets/studio.mjs';
 import {compileScene, verifyPlan, normalizeScene, NoSolution, SearchBudgetExceeded} from '../src/kinetyl/assets/geometry.mjs';
 
-const IDS = ['author-stage','point','point-x','point-y','point-apply','point-cancel','path-undo','path-redo','author-mode','author-status','author-fit','json-apply','json-discard','save-draft','proof-before','proof-compiled','proof-title','proof-status','proof-before-title','proof-after-title','stage', 'repaired', 'original', 'aspect', 'envelopes', 'stage-label', 'scale-label', 'play', 'time', 'time-label', 'witness', 'status-title', 'status-detail', 'metrics', 'notice', 'save-plan', 'save-scene', 'load', 'file', 'paths', 'apply', 'restore', 'edit-status'];
+const IDS = ['insert-point','segment-note','author-stage','point','point-x','point-y','point-apply','point-cancel','path-undo','path-redo','author-mode','author-status','author-fit','json-apply','json-discard','save-draft','proof-before','proof-compiled','proof-title','proof-status','proof-before-title','proof-after-title','stage', 'repaired', 'original', 'aspect', 'envelopes', 'stage-label', 'scale-label', 'play', 'time', 'time-label', 'witness', 'status-title', 'status-detail', 'metrics', 'notice', 'save-plan', 'save-scene', 'load', 'file', 'paths', 'apply', 'restore', 'edit-status'];
 class FakeElement {
   constructor(tag = 'div') {
     this.tagName = tag; this.children = []; this.attributes = new Map(); this.listeners = new Map();
@@ -151,4 +151,101 @@ test('stale restore success or failure preserves newer history, selection and wo
   assert.equal(h.el['path-undo'].disabled,false);assert.deepEqual(h.studio.getAuthoringState(),before);
   await h.el.restore.click();assert.equal(h.studio.getAuthoringState().selected.index,0);assert.equal(h.el['path-undo'].disabled,true);assert.equal(h.studio.getAuthoringState().scene.nodes[0].keyframes[0][1],'-2');
  }
+});
+
+test('insert the exact cubic midpoint in one undoable step and verify the resulting download', async () => {
+  const h = harness(), source = cubic();
+  await h.studio.loadDocument(source);
+  const insert = h.el['insert-point'];
+  assert.equal(insert.disabled, true);
+  await enabled(h);
+  await select(h, 2); // first control, including a coordinate beyond binary64
+  assert.match(insert.textContent, /3\/2 s/);
+  await insert.click();
+  const edited = h.studio.getAuthoringState();
+  assert.equal(edited.selected.kind, 'keyframe');
+  assert.equal(edited.selected.index, 1);
+  assert.equal(h.el.point.focused, true);
+  assert.deepEqual(edited.scene.nodes[0].keyframes[1], ['3/2', '0', '54043195528445955/72057594037927936']);
+  assert.deepEqual(edited.scene.nodes[1], source.nodes[1]);
+  assert.equal(h.el['save-plan'].disabled, true);
+  assert.equal(h.el['save-scene'].disabled, true);
+  await h.el['path-undo'].click();
+  assert.deepEqual(h.studio.getAuthoringState().scene, source);
+  await h.el['path-redo'].click();
+  assert.deepEqual(h.studio.getAuthoringState().scene, edited.scene);
+  await h.el.apply.click();
+  await h.el['save-plan'].click();
+  assert.equal(h.downloads.length, 1, h.el['status-detail'].textContent);
+  assert.deepEqual(h.downloads[0].value.scene, edited.scene);
+  assert((await verifyPlan(h.downloads[0].value)).valid);
+});
+
+test('a terminal keyframe splits its incoming line and stage keys act on the new point', async () => {
+  const h = controllerHarness();
+  await h.studio.loadDocument(scene());
+  await enabled(h);
+  await select(h, 3);
+  await h.el['insert-point'].click();
+  const state = h.studio.getAuthoringState();
+  assert.equal(state.selected.node, 1);
+  assert.deepEqual(state.scene.nodes[1].keyframes[1], ['3/2', '0', '0']);
+  assert(!Object.hasOwn(state.scene.nodes[1], 'controls'));
+  await h.el['author-stage'].emit('keydown', {key: 'ArrowUp'});
+  assert.equal(h.studio.getAuthoringState().selected.y, '1/20');
+});
+
+test('insertion preserves pending coordinates, JSON, drag and source bounds', async () => {
+  const h = controllerHarness();
+  await h.studio.loadDocument(scene());
+  await enabled(h);
+  const before = h.studio.getAuthoringState().scene, insert = h.el['insert-point'];
+  async function blocked() {
+    assert.equal(insert.disabled, true);
+    await insert.emit('click');
+    assert.deepEqual(h.studio.getAuthoringState().scene, before);
+  }
+  h.el['point-x'].value = '7/5';
+  await h.el['point-x'].emit('input');
+  await blocked();
+  assert.equal(h.el['point-x'].value, '7/5');
+  await h.el['point-cancel'].click();
+  await handleNode(h, 0).emit('pointerdown', {pointerId: 8});
+  await blocked();
+  await h.el['author-stage'].emit('pointercancel', {pointerId: 8});
+  h.el.paths.value = '[partial';
+  await h.el.paths.emit('input');
+  await blocked();
+  assert.equal(h.el.paths.value, '[partial');
+  await h.el['json-discard'].click();
+  assert.equal(insert.disabled, false);
+
+  const full = scene();
+  full.nodes[0].keyframes = Array.from({length: 16}, (_, i) => [`${i}/5`, '0', '0']);
+  await h.studio.loadDocument(full);
+  assert.equal(insert.disabled, true);
+  assert.match(h.el['segment-note'].textContent, /16-keyframe limit/);
+  await select(h, 16);
+  assert.equal(insert.disabled, false);
+  const precise = scene();
+  precise.nodes[0].keyframes = [[0, 0, 0], [3, `1/${2n ** 256n - 1n}`, 0]];
+  await h.studio.loadDocument(precise);
+  await insert.click();
+  assert.deepEqual(h.studio.getAuthoringState().scene, normalizeScene(precise));
+  assert.match(h.el['author-status'].textContent, /Cannot insert/);
+  assert.equal(h.el['path-undo'].disabled, true);
+  assert.equal(h.el['save-plan'].disabled, false);
+});
+
+test('coincident tracks paint the named selection above its peers', async () => {
+  const h = controllerHarness();
+  await h.studio.loadDocument(cubic());
+  const tracks = () => descendants(h.el['author-stage']).filter(el =>
+    el.getAttribute('class')?.split(' ').includes('author-curve'));
+  for (const [index, name] of [[0,'node0'], [4,'node1'], [1,'node0']]) {
+    await select(h, index);
+    assert.equal(tracks().at(-1).getAttribute('data-track'), name);
+    assert.match(tracks().at(-1).getAttribute('class'), /active-track/);
+    assert.doesNotMatch(tracks()[0].getAttribute('class'), /active-track/);
+  }
 });

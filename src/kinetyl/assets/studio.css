@@ -34,13 +34,14 @@ a:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible,te
 .primary:hover:not(:disabled),#save-plan:hover:not(:disabled) {background:#ffd497;border-color:#ffd497}
 #load {white-space:nowrap;background:transparent;border-color:#8c929c}
 .check {display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:13px}
-.check input {width:18px;height:18px;accent-color:var(--action)}
+.check input {width:24px;height:24px;accent-color:var(--action)}
 /* The actual crossing is the opening image, with its evidence beside it. */
 .proof {display:grid;grid-template-columns:240px minmax(0,1fr);gap:12px 24px;border-top:1px solid var(--line);padding-top:24px;margin-bottom:36px}
 .proof-heading {display:flex;flex-direction:column;align-items:start;justify-content:space-between;gap:20px;padding:8px 0}
 .proof-heading h2 {font-size:24px;max-width:200px}
 #proof-status {font-size:13px;color:var(--muted);margin:12px 0 0}
-.proof-actions {display:flex;flex-direction:column;gap:8px;font-size:13px}
+.proof-actions {display:flex;flex-direction:column;gap:4px;font-size:13px}
+.proof-actions a {display:flex;align-items:center;min-height:44px;min-width:44px}
 .proof-grid {display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line)}
 .proof-grid figure {margin:0;min-width:0;background:var(--stage)}
 .proof-grid figcaption {display:flex;flex-direction:column;gap:3px;padding:12px 16px;border-bottom:1px solid var(--line);font-size:14px;background:var(--surface)}
@@ -93,18 +94,21 @@ summary {cursor:pointer;color:var(--accent);font-weight:500;line-height:1.6}
 #author-stage {display:block;width:100%;height:390px;background:var(--stage);border:1px solid var(--line);touch-action:none;overflow:hidden}
 .author-axis,.construction {stroke:var(--axis);stroke-width:1;vector-effect:non-scaling-stroke}
 .construction {stroke-dasharray:4 4}
-.author-curve {stroke-width:2;vector-effect:non-scaling-stroke}
+.author-curve {stroke-width:2;opacity:.6;vector-effect:non-scaling-stroke}
+.author-curve.active-track {stroke-width:3.5;opacity:1}
 .series-0 {stroke:var(--series-0)} .series-1 {stroke:var(--series-1)} .series-2 {stroke:var(--series-2)} .series-3 {stroke:var(--series-3)}
-.handle {stroke:#a6abb4;stroke-width:2;vector-effect:non-scaling-stroke;fill:var(--stage);cursor:crosshair}
-.handle.control {fill:#414752}
-.handle.selected {stroke:var(--action);fill:var(--action);stroke-width:3}
-.handle:focus-visible {outline:none;stroke:var(--ink);stroke-width:5}
+.point-marker {pointer-events:none;stroke:#a6abb4;stroke-width:2;vector-effect:non-scaling-stroke;fill:var(--stage);cursor:crosshair}
+.point-marker.control {fill:#414752}
+.point-marker.selected {stroke:var(--action);fill:var(--action);stroke-width:3}
+.handle {fill:transparent;cursor:crosshair;vector-effect:non-scaling-stroke}
+.handle:focus-visible {outline:none;stroke:var(--ink);stroke-width:2}
+#time {min-height:28px}
 .world-note {display:flex;justify-content:space-between;align-items:center;gap:12px;font:11px/1.5 ui-monospace,monospace;margin-top:10px;color:var(--muted)}
 .world-note button {font:12px system-ui,sans-serif}
 .point-inspector {min-width:0;border-left:1px solid var(--line);padding-left:24px}
 .point-inspector>label,.coordinates label,.source-editor>label {display:block;font-size:12px;font-weight:500;margin-bottom:7px;color:var(--muted)}
 #point {width:100%;font-size:13px;max-width:100%}
-.coordinates {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.coordinates {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
 .coordinates input {display:block;width:100%;min-width:0;padding:10px;border:1px solid #69717f;background:var(--paper);font:15px/1.5 ui-monospace,monospace;margin-top:6px;border-radius:3px}
 .edit-actions {display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
 .edit-actions button {font-size:12px}
@@ -184,3 +188,13 @@ footer {display:flex;gap:24px;justify-content:space-between;padding:24px 32px;bo
 /* Keep tall comparison viewBoxes legible without cropping their geometry. */
 .proof-grid svg.proof-tall { aspect-ratio:4 / 3; }
 @media(max-width:720px) { .proof-grid svg.proof-tall { aspect-ratio:3 / 4; } }
+
+.segment-edit {margin:14px 0;padding:12px 0;border-block:1px solid var(--line)}
+.segment-edit button {width:100%;overflow-wrap:anywhere;font-size:14px;color:var(--action)}
+.segment-edit p {color:var(--muted);margin:7px 0 0;font-size:13px;overflow-wrap:anywhere}
+.midpoint,.selection-ring {
+  stroke:var(--action);stroke-width:2;vector-effect:non-scaling-stroke;pointer-events:none;
+}
+.midpoint {fill:var(--stage)}
+.selection-ring {fill:none}
+@media(prefers-reduced-motion:reduce){button,a{transition:none}}
